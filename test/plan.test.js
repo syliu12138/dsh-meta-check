@@ -35,5 +35,6 @@ test('accepts only a coherent three-part structured verdict', () => {
   assert.equal(validVerdict({ ...pass, approved: false }), false)
   assert.equal(validVerdict({ ...pass, dependencies: { passed: false, findings: ['Missing dependency'] } }), false)
   assert.equal(validVerdict({ ...pass, required_changes: ['Fix dependency'] }), false)
+  assert.equal(validVerdict({ ...pass, approved: false, coverage: { passed: false, findings: [] } }), false)
   assert.equal(validVerdict(null), false)
 })
