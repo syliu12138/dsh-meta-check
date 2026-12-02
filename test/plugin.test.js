@@ -8,13 +8,15 @@ const PASS = {
   redundancy: { passed: true, findings: [] },
   dependencies: { passed: true, findings: [] },
   required_changes: [],
+  warnings: [],
+  sources: [],
 }
 
-function fixture(verdict = PASS, onStart) {
+function fixture(verdict = PASS, onStart, state = {}) {
   const message = { id: 'user-1', source: { kind: 'user' }, content: [{ type: 'text', text: 'Build A then B' }] }
-  const events = [{ type: 'user/message', data: message }]
+  const events = state.events ?? [{ type: 'user/message', data: message }]
   const root = { id: 'root-1', session: { snapshotEvents: () => events } }
-  const tasks = [
+  const tasks = state.tasks ?? [
     { id: 'task-1', subject: 'A', description: 'Build A', blockedBy: [], writeScopes: ['a'], status: 'pending' },
     { id: 'task-2', subject: 'B', description: 'Build B', blockedBy: ['task-1'], writeScopes: ['b'], status: 'pending' },
   ]
@@ -66,6 +68,7 @@ function fixture(verdict = PASS, onStart) {
     get lastRequest() { return lastRequest },
     get lastChild() { return lastChild },
     availableTo: agent => toolOptions.when({ agent }),
+    render: value => tool.output.render({}, value),
   }
 }
 
@@ -79,7 +82,10 @@ test('blocks worker creation and task assignment until a detector approves', asy
   assert.match(f.blocked('team_task_update', { action: 'claim' }), /meta_check_plan/)
   assert.equal(f.blocked('team_task_update', { action: 'edit' }), undefined)
 
-  assert.deepEqual(await f.review(), PASS)
+  const result = await f.review()
+  assert.deepEqual(Object.fromEntries(Object.entries(result).filter(([key]) => key !== 'review')), PASS)
+  assert.equal(result.review.request_id, 'user-1')
+  assert.equal(result.review.reused, false)
   assert.equal(f.lastRequest.provider, 'fork')
   assert.equal(f.lastRequest.delivery, 'caller')
   assert.deepEqual(f.lastChild.restriction, { deny: ['team_task_create', 'team_task_update'] })
@@ -105,6 +111,47 @@ test('changed plan or user request revokes approval', async () => {
   assert.match(f.blocked('subagent'), /meta_check_plan/)
 })
 
+test('a successful worker start allows re-splitting without another detector run', async () => {
+  const f = fixture()
+  await f.review()
+  f.events.push({ type: 'tool/call', data: { callId: 'worker-1', name: 'subagent', arguments: '{}' } })
+  f.events.push({ type: 'tool/result', data: { message: { toolCallId: 'worker-1', isError: false, content: [] } } })
+  f.tasks[1].description = 'Re-split B during execution'
+  assert.equal(f.blocked('subagent'), undefined)
+  await f.review()
+  assert.equal(f.reviewCount, 1)
+  f.events.push({ type: 'user/message', data: { id: 'user-2', source: { kind: 'user' }, content: [{ type: 'text', text: 'New task C' }] } })
+  assert.match(f.blocked('subagent'), /meta_check_plan/)
+})
+
+test('failed worker start does not excuse a changed plan from review', async () => {
+  const f = fixture()
+  await f.review()
+  f.events.push({ type: 'tool/call', data: { callId: 'worker-1', name: 'subagent', arguments: '{}' } })
+  f.events.push({ type: 'tool/result', data: { message: { toolCallId: 'worker-1', isError: true, content: [] } } })
+  f.tasks[1].description = 'Changed B'
+  assert.match(f.blocked('subagent'), /meta_check_plan/)
+})
+
+test('approved review survives plugin reload and execution-time re-splitting', async () => {
+  const f = fixture()
+  const value = await f.review()
+  const content = f.render(value)
+  assert.match(content[0].text, /approved/)
+  assert.equal(JSON.parse(content[1].text).review.plan_key, value.review.plan_key)
+  f.events.push({ type: 'tool/call', data: { callId: 'review-1', name: 'meta_check_plan', arguments: '{}' } })
+  f.events.push({ type: 'tool/result', data: { message: { toolCallId: 'review-1', isError: false, content } } })
+  const reloaded = fixture(PASS, undefined, { events: f.events, tasks: f.tasks })
+  assert.equal(reloaded.blocked('subagent'), undefined)
+  assert.equal((await reloaded.review()).review.reused, true)
+  assert.equal(reloaded.reviewCount, 0)
+  f.events.push({ type: 'tool/call', data: { callId: 'worker-2', name: 'subagent', arguments: '{}' } })
+  f.events.push({ type: 'tool/result', data: { message: { toolCallId: 'worker-2', isError: false, content: [] } } })
+  f.tasks[1].description = 'Re-split B after plugin reload'
+  assert.equal(reloaded.blocked('subagent'), undefined)
+  assert.equal(reloaded.reviewCount, 0)
+})
+
 test('a rejected detector leaves the gate closed and returns specific changes', async () => {
   const rejected = {
     ...PASS,
@@ -113,7 +160,8 @@ test('a rejected detector leaves the gate closed and returns specific changes', 
     required_changes: ['Add task-1 to task-2 blocked_by'],
   }
   const f = fixture(rejected)
-  assert.deepEqual(await f.review(), rejected)
+  const result = await f.review()
+  assert.deepEqual(Object.fromEntries(Object.entries(result).filter(([key]) => key !== 'review')), rejected)
   assert.match(f.blocked('subagent'), /meta_check_plan/)
 })
 

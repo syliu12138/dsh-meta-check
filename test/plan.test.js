@@ -21,6 +21,8 @@ test('review key changes with task design or user input but not task execution s
   assert.equal(reviewKey(message, [{ ...task, revision: 3, status: 'completed', ownerId: 'child' }]), base)
   assert.notEqual(reviewKey(message, [{ ...task, blockedBy: ['task-2'] }]), base)
   assert.notEqual(reviewKey({ ...message, id: 'user-2' }, [task]), base)
+  const other = { ...task, id: 'task-2', subject: 'More', blockedBy: ['task-1'] }
+  assert.equal(reviewKey(message, [task, other]), reviewKey(message, [other, task]))
 })
 
 test('accepts only a coherent three-part structured verdict', () => {
@@ -30,6 +32,8 @@ test('accepts only a coherent three-part structured verdict', () => {
     redundancy: { passed: true, findings: [] },
     dependencies: { passed: true, findings: [] },
     required_changes: [],
+    warnings: [],
+    sources: [],
   }
   assert.equal(validVerdict(pass), true)
   assert.equal(validVerdict({ ...pass, approved: false }), false)
@@ -37,4 +41,7 @@ test('accepts only a coherent three-part structured verdict', () => {
   assert.equal(validVerdict({ ...pass, required_changes: ['Fix dependency'] }), false)
   assert.equal(validVerdict({ ...pass, approved: false, coverage: { passed: false, findings: [] } }), false)
   assert.equal(validVerdict(null), false)
+  assert.equal(validVerdict({ ...pass, warnings: ['Duplicate author and QA smoke tests'] }), true)
+  assert.equal(validVerdict({ ...pass, warnings: [''] }), false)
+  assert.equal(validVerdict({ ...pass, redundancy: { passed: false, findings: ['Only a minor overlap'] } }), false)
 })

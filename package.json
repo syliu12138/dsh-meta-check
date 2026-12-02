@@ -1,7 +1,7 @@
 {
   "name": "dsh-meta-check",
-  "version": "0.1.0",
-  "description": "Reviews Agent Teams task plans before worker delegation.",
+  "version": "0.2.0",
+  "description": "Reviews Agent Teams task plans with severity-ranked findings and visible evidence.",
   "type": "module",
   "exports": {
     ".": "./index.js",
